@@ -40,7 +40,7 @@ func (cfg *apiConfig) handlerMetrics(w http.ResponseWriter, r *http.Request) {
   </body>
 </html>`
 		
-		body := fmt.Sprintf(htmlTemplate)
+		body := htmlTemplate
 
 		w.Header().Set("Content-Type", "text/html")
 
