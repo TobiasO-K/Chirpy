@@ -6,6 +6,8 @@ import (
 	"github.com/google/uuid"
 	"time"
 	"errors"
+	"net/http"
+	"strings"
 )
 
 func HashPassword(password string) (string, error) {
@@ -68,4 +70,25 @@ func ValidateJWT(tokenString string, tokenSecret string) (uuid.UUID, error) {
 	}
 
 	return userID, nil
+}
+
+
+func GetBearerToken(headers http.Header) (string, error) {
+	authHeader := headers.Get("Authorization")
+	if authHeader == "" {
+		return "", errors.New("Authorization header missing")
+	}
+
+	const prefix = "Bearer "
+	if !strings.HasPrefix(authHeader, prefix) {
+		return "", errors.New("Authorization header must start with 'Bearer '")
+	}
+
+	token := authHeader[len(prefix):]
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return "", errors.New("token is empty")
+	}
+
+	return token, nil
 }

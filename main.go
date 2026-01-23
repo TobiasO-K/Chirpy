@@ -23,11 +23,13 @@ type User struct {
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 	Email string `json:"email"`
+	Token string `json:"token"`
 }
 
 type apiConfig struct {
 	platform	   string
 	db            *database.Queries
+	JWTSecret	   string
 }
 
 
@@ -137,11 +139,21 @@ func (cfg *apiConfig) handlerAdminReset(w http.ResponseWriter, r *http.Request) 
 
 // handlerCreateChirp validates and creates a new chirp.
 func (cfg *apiConfig) handlerCreateChirp(w http.ResponseWriter, r *http.Request) {
-	fmt.Println("handlerCreateChirp called")
+	
+	token, err := auth.GetBearerToken(r.Header)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, "Missing or invalid Authorization header")
+		return
+	}
+
+	userID, err := auth.ValidateJWT(token, cfg.JWTSecret)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, "Invalid token")
+		return
+	}
 
 	type ChirpRequest struct {
 		Body string `json:"body"`
-		UserID uuid.UUID `json:"user_id"`
 	}
 
 	type ChirpResponse struct {
@@ -189,7 +201,7 @@ func (cfg *apiConfig) handlerCreateChirp(w http.ResponseWriter, r *http.Request)
 
 	chirp, err := cfg.db.CreateChirp(r.Context(), database.CreateChirpParams{
 		Body: cleanedText,
-		UserID: chirpRequest.UserID,
+		UserID: userID,
 	})
 	if err != nil {
 		fmt.Println("Error creating chirp:", err)
@@ -293,6 +305,7 @@ func (cfg *apiConfig) handlerLogin(w http.ResponseWriter, r *http.Request) {
 	type LoginRequest struct {
 		Email    string `json:"email"`
 		Password string `json:"password"`
+		ExpiresInSeconds int `json:"expires_in_seconds"`
 	}
 
 	req := LoginRequest{}
@@ -301,9 +314,21 @@ func (cfg *apiConfig) handlerLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+
 	user, err := cfg.db.GetUserByEmail(r.Context(), req.Email)
 	if err != nil {
 		respondWithError(w, http.StatusUnauthorized, "Invalid email or password")
+		return
+	}
+
+	expirationTime := time.Hour
+	if req.ExpiresInSeconds > 0 && req.ExpiresInSeconds <= 3600 {
+		expirationTime = time.Duration(req.ExpiresInSeconds) * time.Second
+	}
+
+	token, err := auth.MakeJWT(user.ID, cfg.JWTSecret, expirationTime)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Failed to create JWT")
 		return
 	}
 
@@ -322,6 +347,7 @@ func (cfg *apiConfig) handlerLogin(w http.ResponseWriter, r *http.Request) {
 		CreatedAt: user.CreatedAt,
 		UpdatedAt: user.UpdatedAt,
 		Email:     user.Email,
+		Token:     token,
 	}
 	
 	respondWithJSON(w, http.StatusOK, userResponse)
@@ -360,6 +386,7 @@ func main() {
 	cfg := &apiConfig{
 		platform:    os.Getenv("PLATFORM"),
 		db:            dbQueries,
+		JWTSecret: os.Getenv("SECRET_KEY"),
 	}
 
 

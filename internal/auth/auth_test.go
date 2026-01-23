@@ -4,6 +4,7 @@ import (
 	"testing"
 	"github.com/google/uuid"
 	"time"
+	"net/http"
 )
 
 func TestHashAndCheckPassword(t *testing.T) {
@@ -46,4 +47,20 @@ func TestValidateJWT(t *testing.T) {
 	}
 }
 
+
+func TestGetBearerToken(t *testing.T) {
+	header := "Bearer sometokenvalue"
+	expectedToken := "sometokenvalue"
+
+	headers := http.Header{}
+	headers.Set("Authorization", header)
+
+	token, err := GetBearerToken(headers)
+	if err != nil {
+		t.Fatalf("GetBearerToken failed: %v", err)
+	}
+	if token != expectedToken {
+		t.Errorf("Expected token %v, got %v", expectedToken, token)
+	}
+}
 
