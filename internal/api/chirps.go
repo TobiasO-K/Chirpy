@@ -182,19 +182,27 @@ func (cfg *ApiConfig) HandlerGetChirpByID(w http.ResponseWriter, r *http.Request
 	RespondWithJSON(w, http.StatusOK, response)
 }
 
+
+// handlerLogin handles user login and JWT generation.
 func (cfg *ApiConfig) HandlerLogin(w http.ResponseWriter, r *http.Request) {
 	type LoginRequest struct {
 		Email    string `json:"email"`
 		Password string `json:"password"`
-		ExpiresInSeconds int `json:"expires_in_seconds"`
 	}
 
-	req := LoginRequest{}
+	type response struct {
+		User
+		Token string `json:"token"`
+		RefreshToken string `json:"refresh_token"`
+	}
+
+	var req LoginRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		RespondWithError(w, http.StatusBadRequest, "Invalid JSON")
 		return
 	}
 
+	
 
 	user, err := cfg.DB.GetUserByEmail(r.Context(), req.Email)
 	if err != nil {
@@ -202,16 +210,7 @@ func (cfg *ApiConfig) HandlerLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	expirationTime := time.Hour
-	if req.ExpiresInSeconds > 0 && req.ExpiresInSeconds <= 3600 {
-		expirationTime = time.Duration(req.ExpiresInSeconds) * time.Second
-	}
-
-	token, err := auth.MakeJWT(user.ID, cfg.JWTSecret, expirationTime)
-	if err != nil {
-		RespondWithError(w, http.StatusInternalServerError, "Failed to create JWT")
-		return
-	}
+	
 
 	match, err := auth.CheckPasswordHash(req.Password, user.HashedPassword)
 	if err != nil {
@@ -223,13 +222,93 @@ func (cfg *ApiConfig) HandlerLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userResponse := User{
-		ID:        user.ID,
-		CreatedAt: user.CreatedAt,
-		UpdatedAt: user.UpdatedAt,
-		Email:     user.Email,
-		Token:     token,
+	token, err := auth.MakeJWT(user.ID, cfg.JWTSecret, time.Hour)
+	if err != nil {
+		RespondWithError(w, http.StatusInternalServerError, "Failed to create JWT")
+		return
 	}
 
-	RespondWithJSON(w, http.StatusOK, userResponse)
+	refreshToken, err := auth.MakeRefreshToken()
+	if err != nil {
+		RespondWithError(w, http.StatusInternalServerError, "Failed to create refresh token")
+		return
+	}
+
+	_, err = cfg.DB.CreateRefreshToken(r.Context(), database.CreateRefreshTokenParams{
+		Token:     refreshToken,
+		UserID:    user.ID,
+		ExpiresAt: time.Now().Add(60 * 24 * time.Hour),
+	})
+	if err != nil {
+		fmt.Println("Error storing refresh token:", err)
+		RespondWithError(w, http.StatusInternalServerError, "Failed to store refresh token")
+		return
+	}
+
+	respondWithJSON(w, http.StatusOK, response{
+		User: User{
+			ID:        user.ID,
+			CreatedAt: user.CreatedAt,
+			UpdatedAt: user.UpdatedAt,
+			Email:     user.Email,
+		},
+		Token: token,
+		RefreshToken: refreshToken,
+	})
+}
+
+
+// handlerRefreshToken handles the generation of a new JWT using a refresh token.
+func (cfg *ApiConfig) HandlerRefreshToken(w http.ResponseWriter, r *http.Request) {
+
+	authHeader := r.Header.Get("Authorization")
+	if !strings.HasPrefix(authHeader, "Bearer ") {
+		RespondWithError(w, http.StatusUnauthorized, "Missing or invalid Authorization header")
+		return
+	}
+
+	refreshToken := strings.TrimPrefix(authHeader, "Bearer ")
+
+	type RefreshResponse struct {
+		Token string `json:"token"`
+	}
+
+	user, err := cfg.DB.GetUserFromRefreshToken(r.Context(), refreshToken)
+	if err != nil {
+		RespondWithError(w, http.StatusUnauthorized, "Invalid refresh token")
+		return
+	}
+	
+	token, err := auth.MakeJWT(user.ID, cfg.JWTSecret, time.Hour)
+	if err != nil {
+		RespondWithError(w, http.StatusInternalServerError, "Failed to create JWT")
+		return
+	}
+
+
+	resp := RefreshResponse{
+		Token: token,
+	}
+
+	RespondWithJSON(w, http.StatusOK, resp)
+}
+
+
+// HandlerRevokeToken revokes a refresh token.
+func (cfg *ApiConfig) HandlerRevokeToken(w http.ResponseWriter, r *http.Request) {
+	authHeader := r.Header.Get("Authorization")
+	if !strings.HasPrefix(authHeader, "Bearer ") {
+		RespondWithError(w, http.StatusUnauthorized, "Missing or invalid Authorization header")
+		return
+	}
+
+	refreshToken := strings.TrimPrefix(authHeader, "Bearer ")
+
+	err := cfg.DB.RevokeRefreshToken(r.Context(), refreshToken)
+	if err != nil {
+		RespondWithError(w, http.StatusInternalServerError, "Failed to revoke token")
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
 }
