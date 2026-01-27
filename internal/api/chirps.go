@@ -101,41 +101,53 @@ func (cfg *ApiConfig) HandlerCreateChirp(w http.ResponseWriter, r *http.Request)
 
 // handlerGetAllChirps retrieves all chirps from the database.
 func (cfg *ApiConfig) HandlerGetAllChirps(w http.ResponseWriter, r *http.Request) {
-	chirps, err := cfg.DB.GetAllChirps(r.Context())
-	if err != nil {
-		RespondWithError(w, http.StatusInternalServerError, "Failed to retrieve chirps")
-		return
+	authorIDStr := r.URL.Query().Get("author_id")
+
+	var chirps []database.Chirp
+	var err error
+
+	if authorIDStr != "" {
+		authorID, err := uuid.Parse(authorIDStr)
+		if err != nil {
+			RespondWithError(w, http.StatusBadRequest, "Invalid author_id UUID")
+			return
+		}
+		chirps, err = cfg.DB.GetAuthorsChirps(r.Context(), authorID)
+		if err != nil {
+			fmt.Println("Error retrieving chirps:", err)
+			RespondWithError(w, http.StatusInternalServerError, "Failed to retrieve chirps")
+			return
+		}
+	} else {
+		chirps, err = cfg.DB.GetAllChirps(r.Context())
+		if err != nil {
+			fmt.Println("Error retrieving chirps:", err)
+			RespondWithError(w, http.StatusInternalServerError, "Failed to retrieve chirps")
+			return
+		}
 	}
 
 	type ChirpResponse struct {
 		ID        uuid.UUID `json:"id"`
-		Body	  string    `json:"body"`
 		CreatedAt time.Time `json:"created_at"`
 		UpdatedAt time.Time `json:"updated_at"`
+		Body      string    `json:"body"`
 		UserID    uuid.UUID `json:"user_id"`
 	}
 
-	responses := make([]ChirpResponse, 0, len(chirps))
+	var response []ChirpResponse
 	for _, chirp := range chirps {
-		trimmed := strings.TrimSpace(chirp.Body)
-		if trimmed == "" {
-			continue
-		}
-		
-		respChirp := ChirpResponse{
+		response = append(response, ChirpResponse{
 			ID:        chirp.ID,
-			Body:      chirp.Body,
-			CreatedAt: chirp.CreatedAt,	
+			CreatedAt: chirp.CreatedAt,
 			UpdatedAt: chirp.UpdatedAt,
+			Body:      chirp.Body,
 			UserID:    chirp.UserID,
-		}
-		responses = append(responses, respChirp)		
-
+		})
 	}
 
-	RespondWithJSON(w, http.StatusOK, responses)
-}
-
+	RespondWithJSON(w, http.StatusOK, response)
+}	
 
 
 
@@ -251,6 +263,7 @@ func (cfg *ApiConfig) HandlerLogin(w http.ResponseWriter, r *http.Request) {
 			CreatedAt: user.CreatedAt,
 			UpdatedAt: user.UpdatedAt,
 			Email:     user.Email,
+			IsChirpyRed: user.IsChirpyRed,
 		},
 		Token: token,
 		RefreshToken: refreshToken,

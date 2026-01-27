@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"chirpy/internal/database"
 	"chirpy/internal/auth"
+	"github.com/google/uuid"
 )
 
 
@@ -41,6 +42,7 @@ func (cfg *ApiConfig) HandlerCreateUser(w http.ResponseWriter, r *http.Request) 
 		CreatedAt: user.CreatedAt,
 		UpdatedAt: user.UpdatedAt,
 		Email:     user.Email,
+		IsChirpyRed: user.IsChirpyRed,
 	}
 
 	RespondWithJSON(w, http.StatusCreated, userResponse)
@@ -93,7 +95,50 @@ func (cfg *ApiConfig) HandlerUpdateUser(w http.ResponseWriter, r *http.Request) 
 		CreatedAt: updatedUser.CreatedAt,
 		UpdatedAt: updatedUser.UpdatedAt,
 		Email:     updatedUser.Email,
+		IsChirpyRed: updatedUser.IsChirpyRed,
 	}
 
 	RespondWithJSON(w, http.StatusOK, userResponse)
+}
+
+
+
+// handlerUpgradeUserToChirpyRed handles upgrading a user to Chirpy Red status.
+func (cfg *ApiConfig) HandlerUpgradeUserToChirpyRed(w http.ResponseWriter, r *http.Request) {
+	type WebhookRequest struct {
+		Event string `json:"event"`
+		Data struct {
+			UserID uuid.UUID `json:"user_id"`
+		} `json:"data"`
+	}
+
+	APIKey, err := auth.GetAPIKey(r.Header)
+	if err != nil || APIKey != cfg.PolkaKey {
+		RespondWithError(w, http.StatusUnauthorized, "Invalid API Key")
+		return
+	}
+
+
+	var req WebhookRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		RespondWithError(w, http.StatusBadRequest, "Invalid JSON")
+		return
+	}
+
+	if req.Event != "user.upgraded" {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	rowsAffected, err := cfg.DB.UpgradeUserToChirpyRed(r.Context(), req.Data.UserID)
+	if err != nil {
+		RespondWithError(w, http.StatusInternalServerError, "Failed to upgrade user")
+		return
+	}
+	if rowsAffected == 0 {
+		RespondWithError(w, http.StatusNotFound, "User not found")
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
 }

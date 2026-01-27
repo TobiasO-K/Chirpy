@@ -43,6 +43,7 @@ func main() {
 		Platform:   os.Getenv("PLATFORM"),
 		DB:         dbQueries,
 		JWTSecret: os.Getenv("SECRET_KEY"),
+		PolkaKey:   os.Getenv("POLKA_KEY"),
 	}
 
 
@@ -60,6 +61,7 @@ func main() {
 	mux.HandleFunc("POST /api/revoke", cfg.HandlerRevokeToken)
 	mux.HandleFunc("PUT /api/users", cfg.HandlerUpdateUser)
 	mux.HandleFunc("DELETE /api/chirps/{chirpID}", cfg.HandlerDeleteChirp)
+	mux.HandleFunc("POST /api/polka/webhooks", cfg.HandlerUpgradeUserToChirpyRed)
 
 	mux.HandleFunc("POST /admin/reset", cfg.HandlerAdminReset)
 	mux.HandleFunc("GET /admin/metrics", cfg.HandlerMetrics)
